@@ -1,5 +1,5 @@
 __pycache__/
 .DS_Store
-profile.md
+/profile.md
 .code-like-me/
 *.jsonl

@@ -1,0 +1,70 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/sample.py'
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.repo = self.root / 'one'
+        self.init()
+
+    def init(self):
+        self.repo.mkdir()
+        self.git('init', '-q')
+        self.git('config', 'user.name', 'Developer')
+        self.git('config', 'user.email', 'dev@example.com')
+
+    def git(self, *args):
+        subprocess.run(['git', '-C', self.repo, *args], check=True)
+
+    def commit(self, files, email='dev@example.com', year=2020):
+        for name, value in files.items():
+            path = self.repo / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(value)
+        self.git('add', '.')
+        self.git('commit', '-qm', 'sample', '--no-gpg-sign', '--author', f'Dev <{email}>',
+                 '--date', f'{year}-01-01T00:00:00+02:00')
+
+    def scan(self, *args):
+        output = subprocess.check_output([sys.executable, SCRIPT, self.repo, '--author',
+                                          'DEV@example.com', *args])
+        return [json.loads(row)['samples'] for row in output.splitlines()]
+
+    def test_isolation(self):
+        self.commit({'a.php': 'other\n'}, 'other@example.com')
+        self.commit({'a.php': 'other\nmine\n'})
+        self.commit({'a.php': 'later\n'}, year=2023)
+        (self.repo / 'a.php').write_text('working tree')
+        self.assertEqual(self.scan('--before', '2023-01-01')[0][0]['lines'], ['mine'])
+        self.assertEqual((self.repo / 'a.php').read_text(), 'working tree')
+
+    def test_filters(self):
+        self.commit({'vendor/lib.php': 'vendor', 'build/a.cs': 'output', 'data.g.dart': 'generated',
+                     'a.cs': '// auto-generated', 'a.dart': 'dart', 'a [1].cs': 'code'})
+        self.assertEqual([s['lines'] for s in self.scan()[0]], [['code'], ['dart']])
+        self.assertEqual(self.scan('--language', 'c#')[0][0]['lines'], ['code'])
+        self.assertEqual(self.scan('--language', 'PHP'), [[]])
+
+    def test_multiple_roots_aliases_and_limits(self):
+        self.commit({'a.py': 'first', 'b.py': 'second'}, 'alias@example.com')
+        first = self.repo
+        self.repo = self.root / 'two'
+        self.init()
+        self.commit({'a.py': 'third'})
+        samples = self.scan(first, '--author', 'alias@example.com', '--files', '1')
+        self.assertEqual([[s['lines'] for s in group] for group in samples], [[['third']], [['first']]])
+
+    def test_rename(self):
+        self.commit({'old.php': 'other'}, 'other@example.com')
+        self.git('mv', 'old.php', 'new.php')
+        self.commit({'x.txt': 'ignore'})
+        self.assertEqual(self.scan(), [[]])

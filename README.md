@@ -3,7 +3,7 @@
 </h1>
 
 <p align="center">
-  <strong>Teach your coding agent the parts of each project you want to keep.</strong>
+  <strong>Teach your coding agent the coding choices you like, from your own code, other projects or your own words.</strong>
 </p>
 
 <p align="center">
@@ -135,7 +135,7 @@ python3 scripts/integrate.py disable codex
 python3 scripts/integrate.py enable codex
 ```
 
-After updating the checkout, run `enable` again for each configured client. It replaces everything between the managed markers, including older unversioned instructions. Keep personal notes outside those markers. Malformed or duplicate markers stop the update. Disable removes the block and leaves your profile and checkout intact. This replaces the old uninstall alias. Restart affected sessions.
+After updating the checkout, run `enable` again for each configured client. It replaces everything between the managed markers. Keep personal notes outside those markers. Malformed or duplicate markers stop the update. Disable removes the block and leaves your profile and checkout intact. Restart affected sessions.
 
 Status inspects blocks on disk. It flags old blocks and checks user-level Gemini settings for a custom context filename. It cannot verify runtime loading or project overrides. For symlinked dotfiles, inspect the target first and explicitly pass `--follow-symlinks` to update it in place. A target in a tracked dotfiles checkout will change.
 
@@ -180,7 +180,7 @@ python3 scripts/sample.py --author me@example.org --before 2023-01-01 \
   --language PHP /projects/shop /projects/blog
 ```
 
-- Snapshot mode reads the first 80 lines of up to eight eligible files in Git tree order at HEAD. It ignores uncommitted changes, symlinks and submodules. Narrow the selection with paths, language or file count. Read specific files directly for deeper context.
+- Snapshot mode reads up to eight eligible files at HEAD, taking the largest file from each top-level folder in turn. It skips common tool configurations, hidden files and directories, and files over 256 KiB unless you select an individual file with `--path`. Generated and minified code filters still apply. Each excerpt covers up to 80 lines after the imports and any license header, and `start` gives its first line number. It ignores uncommitted changes, symlinks and submodules. Narrow the selection with paths, language or file count. Read specific files directly for deeper context.
 - For history, supply full local Git roots. Repeat `--author` for aliases. The cutoff excludes that day and later by author-local date.
 - Use repeatable `--path app/Services` or `--path resources/views` filters relative to each repository. Blade templates count as PHP.
 - In history mode the sampler spreads up to 100 matching non-merge commits across HEAD history and returns up to eight distinct paths. Each path uses its best revision, preferring creations and falling back if unusable. Samples then rotate one file per commit, creations first, with bulk commits (eight or more new source files, such as scaffolding or imports) last. Adjust with `--commits` and `--files`. A limit of one commit selects the newest eligible commit.

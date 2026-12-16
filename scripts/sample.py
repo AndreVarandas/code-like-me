@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import subprocess
 from datetime import date
 from pathlib import Path
@@ -15,6 +16,16 @@ LANGUAGES = {
 }
 EXT = {suffix: lang for group, lang in LANGUAGES.items() for suffix in group.split()}
 BULK = 8  # a commit adding this many source files is likely scaffolding or an import
+MAX_BYTES = 256 * 1024  # larger source files are usually data, bundles or generated output
+# Tool configuration rarely reflects coding choices. Explicit --path selections still include it.
+CONFIG = re.compile(r'^\.|[.-]config\.\w+$|^(?:gulpfile|gruntfile|webpack(?:\.[\w-]+)?)\.\w+$', re.I)
+# Leading lines that say little about coding choices: imports, package and namespace
+# declarations, includes, shebangs and directives.
+HEADER = re.compile(r'''^\s*(?:import\b|export\s+(?:type\s+)?(?:\*|\{[^}]*\}?)\s*(?:as\s+\w+\s+)?from\b|export\s+\*|from\s+\S+\s+import\b
+    |use\s|using\s|package\s|namespace\s|library\s|part\s|require(?:_relative)?\b|\#!|<\?php
+    |\#\s*(?:include|import|pragma)\b|declare\s*\(|\#\s*frozen_string_literal
+    |(?:const|let|var|local)\s+[\w{}\s,]+=\s*require\b|["']use\s+(?:client|server|strict)["'];?\s*$)''', re.X)
+LICENSE = re.compile(r'copyright|licen[cs]e|spdx', re.I)
 SKIP = set('vendor node_modules dist build generated migrations fixtures third_party obj target'.split())
 
 
@@ -46,29 +57,101 @@ def selected(path, args):
     return lang
 
 
+GENERATED = ('generated code', 'code generated', 'auto-generated', '@generated',
+             'automatically generated', 'do not edit')
+COMMENT = ('//', '#', '/*', '*', '<!--', '--', '"""', "'''")
+
+
 def generated(text):
-    header = text[:2048].lower()
-    return any(marker in header for marker in ('generated code', 'code generated', 'auto-generated',
-                                                '@generated', 'automatically generated'))
+    lines = text[:65536].splitlines()[:50]
+    # Generators announce themselves in a comment near the top. Ignore code that merely
+    # mentions these phrases, such as a test or a filter like this one.
+    for line in lines[:30]:
+        line = line.strip().lower()
+        if line.startswith(COMMENT) and any(marker in line for marker in GENERATED):
+            return True
+    # Minified or bundled output has very long lines.
+    return any(len(line) > 1000 for line in lines)
+
+
+def comment_end(lines, i):
+    """Last line index of the comment block starting at line i, or None if it is not a comment."""
+    text = lines[i].strip()
+    for opener, closer in (('/*', '*/'), ('<!--', '-->'), ('"""', '"""'), ("'''", "'''")):
+        if text.startswith(opener):
+            end = i
+            if closer not in text[len(opener):]:
+                end += 1
+                while end < len(lines) and closer not in lines[end]:
+                    end += 1
+            return min(end, len(lines) - 1)
+    for prefix in ('//', '--', '#'):
+        if text.startswith(prefix):
+            end = i
+            while end + 1 < len(lines) and lines[end + 1].strip().startswith(prefix):
+                end += 1
+            return end
+    return None
+
+
+def body_start(lines):
+    """Index of the first line after imports, directives and a license header."""
+    i, close = 0, None
+    while i < len(lines):
+        text = lines[i].strip()
+        if close:
+            close = None if close in text else close
+        elif not text:
+            pass
+        elif HEADER.match(lines[i]):
+            # A namespace opens a code block, not a multiline import.
+            if text.startswith(('namespace ', 'package ')) and '{' in text:
+                break
+            for opener, closer in (('{', '}'), ('(', ')')):
+                if text.count(opener) > text.count(closer):
+                    close = closer
+        else:
+            end = comment_end(lines, i)
+            if end is None or not LICENSE.search('\n'.join(lines[i:end + 1])):
+                break  # code or a documentation comment
+            i = end
+        i += 1
+    return i if i < len(lines) else 0
 
 
 def snapshot(repo, args):
     sha = git(repo, 'rev-parse', '--verify', 'HEAD^{commit}').strip()
-    entries = git(repo, 'ls-tree', '-r', '-z', sha)
-    count = 0
+    entries = git(repo, 'ls-tree', '-r', '-l', '-z', sha)
+    groups = {}
     for entry in entries.split(chr(0)):
         if not entry:
             continue
         metadata, path = entry.split('\t', 1)
-        mode, kind, oid = metadata.split()
+        mode, kind, oid, size = metadata.split()
         lang = selected(path, args)
-        if not lang or kind != 'blob' or mode not in ('100644', '100755'):
+        if not lang or kind != 'blob' or mode not in ('100644', '100755') or not size.isdigit():
             continue
+        explicit = path in (args.path or [])
+        hidden = any(part.startswith('.') for part in path.split('/'))
+        if not explicit and (hidden or int(size) > MAX_BYTES or CONFIG.search(path.rsplit('/', 1)[-1])):
+            continue
+        relative = next((path[len(root) + 1:] for root in args.path or [] if path.startswith(root + '/')), path)
+        folder = relative.split('/', 1)[0] if '/' in relative else ''
+        groups.setdefault(folder, []).append((-int(size), path, oid, lang))
+    # Take the largest file from each top-level folder in turn, so one folder of
+    # boilerplate or a single area of the codebase cannot fill every slot.
+    queues = sorted((sorted(files) for files in groups.values()), key=lambda files: files[0])
+    order = [queue[rank] for rank in range(max(map(len, queues), default=0))
+             for queue in queues if rank < len(queue)]
+    count = 0
+    for _, path, oid, lang in order:
         text = git(repo, 'cat-file', 'blob', oid)
         if chr(0) in text or generated(text) or not text.strip():
             continue
-        yield dict(commit=sha, path=path, language=lang, change='snapshot',
-                   lines=[line[:239] for line in text.splitlines()[:80]], diff=[])
+        lines = text.splitlines()
+        start = body_start(lines)
+        yield dict(commit=sha, path=path, language=lang, change='snapshot', start=start + 1,
+                   lines=[line[:239] for line in lines[start:start + 80]], diff=[])
         count += 1
         if count >= args.files:
             break

@@ -89,6 +89,9 @@ class History(unittest.TestCase):
         rows = [json.loads(line) for line in result.stdout.splitlines()]
         self.assertIn('full clone', rows[0]['error'])
         self.assertIn('Git root', rows[1]['error'])
+        missing = subprocess.run([sys.executable, SCRIPT, '--author', 'dev@example.com', self.root],
+                                 capture_output=True)
+        self.assertIn('not a git repository', json.loads(missing.stdout)['error'])
         self.assertEqual(rows[2]['samples'][0]['lines'], ['root'])
 
     def test_blade_context_and_header(self):
@@ -107,3 +110,30 @@ class History(unittest.TestCase):
         result = subprocess.run([sys.executable, SCRIPT, '--author', 'dev@example.com',
                                  '--language', 'typo', self.repo], capture_output=True)
         self.assertEqual(result.returncode, 2)
+
+    def test_scaffold_does_not_fill_samples(self):
+        self.commit({f'app/Scaffold{i}.php': f'scaffold {i}' for i in range(10)}, year=2019)
+        for i in range(10):
+            self.commit({f'app/Mine{i}.php': f'mine {i}'})
+        paths = [s['path'] for s in self.scan()[0]]
+        self.assertEqual(len(paths), 8)
+        self.assertTrue(all('Mine' in path for path in paths), paths)
+        self.repo = self.root / 'only'
+        self.init()
+        self.commit({f'app/Import{i}.php': f'import {i}' for i in range(10)})
+        self.assertEqual(len(self.scan()[0]), 8)
+
+    def test_creation_wins_before_commit_rotation(self):
+        self.commit({'a.py': 'first', 'b.py': 'design\n' * 30})
+        self.commit({'b.py': 'design\n' * 30 + 'tiny edit'})
+        self.commit({'c.py': 'another file'})
+        rows = self.scan()[0]
+        self.assertEqual({row['path'] for row in rows[:2]}, {'a.py', 'c.py'})
+        self.assertEqual(rows[2]['change'], 'A')
+        self.assertEqual(rows[2]['lines'], ['design'] * 30)
+
+    def test_new_file_precedes_edit_in_same_commit(self):
+        self.commit({'a.py': 'old'})
+        self.commit({'a.py': 'changed', 'z.py': 'new'})
+        rows = self.scan('--commits', '1', '--files', '1')[0]
+        self.assertEqual(rows[0]['path'], 'z.py')

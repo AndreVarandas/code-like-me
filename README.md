@@ -87,7 +87,7 @@ Prefer guard clauses for invalid inputs.
 ~/.code-like-me/languages/php.md
 ```
 
-Use simple filenames like `php.md` or `csharp.md`. Only the index may list files. Keep scoped files to plain style preferences. Enable checks the index and referenced files for symlinks, paths outside this format, URLs, imports, fences and markup. Its conservative filter rejects even ordinary slashes, angle brackets and at signs. It warns about broad permissions. Use 700 for private directories and 600 for files.
+Use simple filenames like `php.md` or `csharp.md`. Only the index may list files. Keep scoped files to plain style preferences. Enable rejects symlinks and screens the index and scoped files for common path, link, import, HTML and code fence patterns, look-alike slashes and invisible characters. Short inline code such as `$this->repo`, `fn => x`, `Result<T>`, `async/await`, `@Injectable` or a scoped package like `@angular/core` is fine. Name components and elements in words (Button component, div element) and frameworks separately (React and Next.js), since the filter can mistake `<Button>` for HTML and `React/Next.js` for a file path. It warns about broad permissions. Use 700 for private directories and 600 for files.
 
 Review the actual text before enabling and after edits. These checks cannot identify all malicious prose or prevent later changes. Run enable again to recheck. The profile is read on demand to avoid importing sample-derived text into unrelated sessions.
 
@@ -102,9 +102,9 @@ python3 scripts/sample.py --author me@example.org --before 2023-01-01 \
 
 - Supply full local Git roots. Repeat `--author` for aliases. The cutoff excludes that day and later by author-local date.
 - Use repeatable `--path app/Services` or `--path resources/views` filters relative to each repository. Blade templates count as PHP.
-- By default the sampler spreads up to 100 matching non-merge commits across HEAD history and returns up to eight distinct paths, preferring file creations. Adjust with `--commits` and `--files`. A limit of one commit selects the newest eligible commit.
+- By default the sampler spreads up to 100 matching non-merge commits across HEAD history and returns up to eight distinct paths. Each path uses its best revision, preferring creations and falling back if unusable. Samples then rotate one file per commit, creations first, with bulk commits (eight or more new source files, such as scaffolding or imports) last. Adjust with `--commits` and `--files`. A limit of one commit selects the newest eligible commit.
 - Each excerpt includes additions in `lines`. For modifications, `diff` includes surrounding and removed lines from a function-context patch. These may include other authors' work. The window covers up to 80 lines clipped to 239 content characters each. Check the original before inferring design intent.
-- Each input, including a duplicate, emits one JSON line with its position and either samples or an error. Repository errors allow remaining inputs to run and yield exit status 1. Invalid arguments exit with status 2.
+- Each input, including a duplicate, emits one JSON line with its position and either samples or an error with Git's reason. Repository errors allow remaining inputs to run and yield exit status 1. Invalid arguments exit with status 2.
 - See [the extension map](scripts/sample.py) for languages. Generated files and renames are filtered heuristically. Imports, copied code, shared commits and AI-assisted edits can still appear. Git metadata cannot prove authorship.
 - The script prints JSON lines locally. The agent interprets the evidence. **Source excerpts can contain secrets and may be sent to your model provider.** Use approved repositories only. Keep the profile, evidence and evaluation solutions private. The skill does not train a model or monitor edits.
 

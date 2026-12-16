@@ -38,7 +38,18 @@ def rewrite(old, enable, path):
 
 
 ENTRY = re.compile(r'^~\/\.code-like-me/(?:languages|frameworks)/[a-zA-Z0-9_+-]+\.md$', re.M)
-UNSAFE = re.compile(r'://|www\.|\]\s*\(|^\s*\[.*?\]:|~~~|\x60{3}|[<>@\\/]|(?:mailto|data|javascript):', re.I | re.M)
+UNSAFE = re.compile('|'.join((
+    r'://', r'www\.', r'\b(?:mailto|data|javascript|file|vbscript):(?=\S)',  # URLs and schemes
+    r'\]\s*\(', r'^\s*\[[^\]]*\]:', r'\x60{3}', r'~~~',             # Markdown links, fences
+    r'~[\w.-]*[/\\]', r'\.\.[/\\]', r'(?<![\w.])\.[/\\]',            # home, parent and relative paths
+    r'(?:^|[\s(\[{"\'\x60=:,])/[\w.~-]', r'\b[a-z]:\\', r'\\\\',      # absolute, drive and UNC paths
+    r'@[~./\\]', r'@[\w.-]+\.(?:md|markdown|mdx|mdc|txt|rst|json|ya?ml|toml|ini)\b',
+    r'[\w.-]+[/\\][\w.-]+\.\w+\b',  # relative files, including scoped imports
+    r'<!--', r'</', r'(?<![\w>])<[a-z][\w:-]*(?=[\s/>])',  # avoid matching Result<A>
+    r'<[a-z][\w:-]*\s+[\w:-]+\s*=',  # tags with attributes next to text
+    '[\uff0f\uff3c\u2215\u2044\u29f8\uff1a]',                          # look-alike slashes and colons
+    '[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]',   # invisible and bidi controls
+)), re.I | re.M)
 
 
 def check_profile():
@@ -62,6 +73,58 @@ def check_profile():
             text = ENTRY.sub('', text)
         if UNSAFE.search(text):
             raise ValueError(f'Use plain preferences and direct scoped index paths only: {path}')
+
+
+def strip_json_comments(text):
+    out, i, quote = [], 0, False
+    while i < len(text):
+        char = text[i]
+        if quote:
+            out.append(char)
+            if char == '\\':
+                out.append(text[i + 1:i + 2])
+                i += 1
+            elif char == '"':
+                quote = False
+        elif char == '"':
+            quote = True
+            out.append(char)
+        elif text.startswith('//', i):
+            i = text.find('\n', i)
+            if i < 0:
+                break
+            continue
+        elif text.startswith('/*', i):
+            end = text.find('*/', i + 2)
+            i = len(text) if end < 0 else end + 2
+            continue
+        else:
+            if char in ']}':
+                # Comments are gone. Only discard commas outside strings.
+                j = len(out) - 1
+                while j >= 0 and out[j].isspace():
+                    j -= 1
+                if j >= 0 and out[j] == ',':
+                    out.pop(j)
+            out.append(char)
+        i += 1
+    return ''.join(out)
+
+
+def gemini_names(settings):
+    try:
+        data = json.loads(strip_json_comments(settings.read_text(encoding='utf8')))
+    except (OSError, ValueError) as error:
+        print(f'Warning: could not read {settings} to check context.fileName: {error}', file=sys.stderr)
+        return None
+    if not isinstance(data, dict):
+        return None
+    context = data.get('context')
+    names = context.get('fileName') if isinstance(context, dict) else None
+    names = names if names is not None else data.get('contextFileName')  # older top-level key
+    if names is None:
+        return None
+    return [n for n in (names if isinstance(names, list) else [names]) if isinstance(n, str)]
 
 
 def targets():
@@ -100,10 +163,9 @@ def manage(action, agents, follow=False):
     for agent in dict.fromkeys(agents):
         if agent == 'gemini' and action != 'disable':
             settings = paths[agent][0].with_name('settings.json')
-            if settings.exists():
-                names = json.loads(settings.read_text()).get('context', {}).get('fileName', 'GEMINI.md')
-                if 'GEMINI.md' not in (names if isinstance(names, list) else [names]):
-                    raise ValueError('Custom Gemini context.fileName excludes GEMINI.md')
+            names = gemini_names(settings) if settings.is_file() else None
+            if names is not None and 'GEMINI.md' not in names:
+                raise ValueError(f'Custom Gemini context.fileName excludes GEMINI.md: {settings}')
         for index, path in enumerate(paths[agent]):
             if path.is_symlink() and action != 'status':
                 if not follow:

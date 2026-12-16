@@ -14,6 +14,7 @@ LANGUAGES = {
     'cpp cc hpp': 'C++', 'ex exs': 'Elixir', 'lua': 'Lua',
 }
 EXT = {suffix: lang for group, lang in LANGUAGES.items() for suffix in group.split()}
+BULK = 8  # a commit adding this many source files is likely scaffolding or an import
 SKIP = set('vendor node_modules dist build generated migrations fixtures third_party obj target'.split())
 
 
@@ -51,7 +52,7 @@ def sample(repo, args):
         if email.casefold() in args.author and (not args.before or date.fromisoformat(stamp[:10]) < args.before):
             eligible.append((sha, stamp))
     count = min(args.commits, len(eligible))
-    candidates = []
+    by_path = {}
     # Visit both ends and then subdivide, so a small file limit spans history too.
     order = [0] if count else []
     if count > 1:
@@ -62,19 +63,35 @@ def sample(repo, args):
             middle = (left + right) // 2
             order.append(middle)
             intervals.extend([(left, middle), (middle, right)])
-    for i in order:
+    for rank, i in enumerate(order):
         sha, stamp = eligible[round(i * (len(eligible) - 1) / max(1, count - 1))]
         paths = git(repo, 'diff-tree', '--root', '-r', '-M', '--no-commit-id',
                     '--name-status', '-z', '--diff-filter=AM', sha)
         fields = paths.split(chr(0))
-        for status, path in zip(fields[::2], fields[1::2]):
-            lang = language(path)
-            if args.path and not any(path == root or path.startswith(root + '/') for root in args.path):
-                continue
-            if lang and (not args.language or lang.casefold() == args.language):
-                candidates.append((status, sha, stamp, path, lang))
+        changed = [(status, path, language(path)) for status, path in zip(fields[::2], fields[1::2])]
+        bulk = sum(status == 'A' and lang is not None for status, _, lang in changed) >= BULK
+        found = [(status, path, lang) for status, path, lang in changed
+                 if lang and (not args.language or lang.casefold() == args.language)
+                 and (not args.path or any(path == root or path.startswith(root + '/') for root in args.path))]
+        for status, path, lang in found:
+            priority = (bulk, status != 'A', rank)
+            by_path.setdefault(path, []).append((priority, status, sha, stamp, path, lang))
+
+    # Choose the best revision per path before assigning turns to commits.
+    # Retain lower-ranked revisions if a preferred excerpt is unusable.
+    groups = {}
+    for revisions in by_path.values():
+        for attempt, (priority, *revision) in enumerate(sorted(revisions)):
+            bulk, modified, rank = priority
+            groups.setdefault((attempt, bulk, rank), []).append((modified, revision))
+
+    candidates = []
+    for (attempt, bulk, rank), changes in groups.items():
+        for position, (modified, revision) in enumerate(sorted(changes)):
+            key = (attempt, bulk, position, modified, rank)
+            candidates.append((key, *revision))
     candidates.sort(key=lambda item: item[0])
-    for status, sha, stamp, path, lang in candidates:
+    for _, status, sha, stamp, path, lang in candidates:
         if path in seen:
             continue
         header = git(repo, 'cat-file', 'blob', f'{sha}:{path}')[:2048].lower()
@@ -131,7 +148,11 @@ def main():
             print(json.dumps(dict(repo=index, samples=list(sample(repo, args)))))
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             failed = True
-            message = 'Git could not read this history' if isinstance(error, subprocess.CalledProcessError) else str(error)
+            message = str(error)
+            if isinstance(error, subprocess.CalledProcessError):
+                detail = (error.stderr or b'').decode('utf8', 'replace').strip().splitlines()
+                reason = next((line for line in detail if line.startswith('fatal:')), detail[0] if detail else '')
+                message = 'Git could not read this history' + (f' ({reason})' if reason else '')
             print(json.dumps(dict(repo=index, error=message)))
     if failed:
         raise SystemExit(1)

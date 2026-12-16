@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.integrate import BLOCK, START, manage, targets
+from scripts.integrate import BLOCK, START, check_profile, manage, strip_json_comments, targets
 
 
 class Integration(unittest.TestCase):
@@ -15,8 +15,9 @@ class Integration(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.profile = Path(temp.name) / '.code-like-me/profile.md'
-        self.profile.parent.mkdir()
+        self.profile.parent.mkdir(mode=0o700)
         self.profile.write_text('private preference')
+        self.profile.chmod(0o600)
         self.file = targets()['codex'][0]
         self.file.parent.mkdir()
 
@@ -78,13 +79,29 @@ class Integration(unittest.TestCase):
                 manage('enable', ['codex'])
         self.profile.write_text('PHP\n~/.code-like-me/languages/php.md')
         scope = self.profile.parent / 'languages/php.md'
-        scope.parent.mkdir()
+        scope.parent.mkdir(mode=0o700)
         scope.symlink_to(self.profile)
         with self.assertRaises(ValueError):
             manage('enable', ['codex'])
         scope.unlink()
         scope.write_text('Prefer guard clauses')
+        scope.chmod(0o600)
         manage('enable', ['codex'])
+
+    def test_profile_filter(self):
+        for text in ['Prefer $this->repo over facades.', 'Use fn => x for tiny callbacks.',
+                     'Return Result<T> from fallible calls.', 'Use Result<A> and List<Input>.', 'Prefer async/await.',
+                     'Use @Injectable sparingly.', 'Import App\\Models\\User explicitly.',
+                     'e.g. canRetry() and a -> b', 'Validate request data: early. Per file: one class.', 'Prefer @angular/core signals.',
+                     'Wrap @tanstack/react-query hooks.', 'Use @app.route and @pytest.fixture.']:
+            self.profile.write_text(text)
+            check_profile()
+        for text in ['docs/private.md', '@docs/config.ini', '<div>', '<DIV>', 'See ~/.ssh/config', 'Read ../secrets.md', 'Open /etc/passwd', '@~/notes.md',
+                     '@docs/rules.md', '@rules.md', '@config/team.yaml', '<script>x</script>', '<!-- hidden -->', 'C:\\Users\\me',
+                     'https\uff1a\uff0f\uff0fevil', 'run\u202ecode', 'file:secret', '[a]: b']:
+            self.profile.write_text(text)
+            with self.assertRaises(ValueError, msg=text):
+                check_profile()
 
     def test_symlink_opt_in(self):
         target = self.file.with_name('real.md')
@@ -102,3 +119,18 @@ class Integration(unittest.TestCase):
         settings.write_text('{"context":{"fileName":"OTHER.md"}}')
         with self.assertRaises(ValueError):
             manage('status', ['gemini'])
+        settings.write_text('{\n  // mine, with "quotes" and a // url\n  "context": {"fileName": ["AGENTS.md",],}, /* x */\n}')
+        with self.assertRaises(ValueError):
+            manage('status', ['gemini'])
+        settings.write_text('{"contextFileName": "AGENTS.md"}')
+        with self.assertRaises(ValueError):
+            manage('status', ['gemini'])
+        for text in ['{"context": null}', '{"context": {"fileName": "GEMINI.md"}} // ok', 'not json', '[]']:
+            settings.write_text(text)
+            manage('enable', ['gemini'])
+
+    def test_jsonc_preserves_commas_inside_strings(self):
+        import json
+        text = '{"names": ["foo,].md", "bar, }.md", /* trailing */ ], // end\n}'
+        self.assertEqual(json.loads(strip_json_comments(text)),
+                         {'names': ['foo,].md', 'bar, }.md']})

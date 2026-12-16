@@ -19,4 +19,16 @@ Use this shape, replacing the fictional example with real observations. Use anon
   authorization decision needs the same input.
 ```
 
-A recurring rule needs independent examples across projects. Count repeated copies of one template once. Shared rules need evidence across languages or explicit confirmation. With one project, keep observations scoped to that project unless confirmed. Put uncertain or conflicting observations in the conversation, outside the active rules. Include exceptions and triggers that would actually change a future diff. A developer's explicit correction wins over frequency.
+## Combining preferences
+
+Group observations by decision and scope. Merge equivalent rules and keep meaningful exceptions. For a conflict within the same scope, use this order:
+
+1. Direct instructions and explicitly adopted guidelines. A current explicit correction supersedes the older choice.
+2. Decisions the developer specifically confirmed during comparisons. Choosing a whole implementation does not confirm each detail.
+3. The exact aspects the developer selected from admired examples. Respect stated priority per aspect.
+4. Patterns repeated across independent projects. Count shared templates once.
+5. Incidental or historical observations. Leave these in the preview as suggestions.
+
+A single selected example is enough to propose a scoped preference. Label it selected, with an anonymous source label, until approved. Avoid generalizing one framework's idioms to other languages without evidence or direction. For a tie, show the competing choices and ask a concrete question. Keep unresolved choices out of active rules and retain any existing confirmed rule until explicitly changed. Never settle conflicts by line count or recency alone.
+
+Example: A is selected for API documentation and B for application structure. A uses repository classes. Ignore that detail. If B keeps CRUD in controllers, propose direct controllers for routine operations. If the developer explicitly wants separate actions for payments, keep that exception. A preference for JSDoc about units and edge cases can coexist with both.

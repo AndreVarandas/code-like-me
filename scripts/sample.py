@@ -1,4 +1,4 @@
-"""Sample additions from selected Git authors. No checkout or network needed."""
+"""Sample a committed tree or additions from selected Git authors. No checkout or network needed."""
 import argparse
 import json
 import os
@@ -37,9 +37,49 @@ def language(path):
     return EXT.get(Path(name).suffix[1:])
 
 
+def selected(path, args):
+    lang = language(path)
+    if not lang or (args.language and lang.casefold() != args.language):
+        return None
+    if args.path and not any(path == root or path.startswith(root + '/') for root in args.path):
+        return None
+    return lang
+
+
+def generated(text):
+    header = text[:2048].lower()
+    return any(marker in header for marker in ('generated code', 'code generated', 'auto-generated',
+                                                '@generated', 'automatically generated'))
+
+
+def snapshot(repo, args):
+    sha = git(repo, 'rev-parse', '--verify', 'HEAD^{commit}').strip()
+    entries = git(repo, 'ls-tree', '-r', '-z', sha)
+    count = 0
+    for entry in entries.split(chr(0)):
+        if not entry:
+            continue
+        metadata, path = entry.split('\t', 1)
+        mode, kind, oid = metadata.split()
+        lang = selected(path, args)
+        if not lang or kind != 'blob' or mode not in ('100644', '100755'):
+            continue
+        text = git(repo, 'cat-file', 'blob', oid)
+        if chr(0) in text or generated(text) or not text.strip():
+            continue
+        yield dict(commit=sha, path=path, language=lang, change='snapshot',
+                   lines=[line[:239] for line in text.splitlines()[:80]], diff=[])
+        count += 1
+        if count >= args.files:
+            break
+
+
 def sample(repo, args):
     if not Path(git(repo, 'rev-parse', '--show-toplevel').rstrip('\n')).samefile(repo):
         raise ValueError(f'Provide a Git root: {repo}')
+    if args.snapshot:
+        yield from snapshot(repo, args)
+        return
     if git(repo, 'rev-parse', '--is-shallow-repository').strip() == 'true':
         raise ValueError('Use a full clone to avoid attributing a snapshot to one author')
     seen = set()
@@ -70,10 +110,10 @@ def sample(repo, args):
         fields = paths.split(chr(0))
         changed = [(status, path, language(path)) for status, path in zip(fields[::2], fields[1::2])]
         bulk = sum(status == 'A' and lang is not None for status, _, lang in changed) >= BULK
-        found = [(status, path, lang) for status, path, lang in changed
-                 if lang and (not args.language or lang.casefold() == args.language)
-                 and (not args.path or any(path == root or path.startswith(root + '/') for root in args.path))]
-        for status, path, lang in found:
+        for status, path, _ in changed:
+            lang = selected(path, args)
+            if not lang:
+                continue
             priority = (bulk, status != 'A', rank)
             by_path.setdefault(path, []).append((priority, status, sha, stamp, path, lang))
 
@@ -94,9 +134,7 @@ def sample(repo, args):
     for _, status, sha, stamp, path, lang in candidates:
         if path in seen:
             continue
-        header = git(repo, 'cat-file', 'blob', f'{sha}:{path}')[:2048].lower()
-        if any(marker in header for marker in ('generated code', 'code generated', 'auto-generated',
-                                               '@generated', 'automatically generated')):
+        if generated(git(repo, 'cat-file', 'blob', f'{sha}:{path}')):
             continue
         patch = git(repo, 'show', '--format=', '--root', '--no-ext-diff',
                     '--no-textconv', '--no-color', '--no-renames', '-W', '-U3',
@@ -128,14 +166,20 @@ def sample(repo, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repos', nargs='+', type=Path)
-    parser.add_argument('--author', action='append', required=True, type=str.casefold,
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--snapshot', action='store_true', help='sample HEAD regardless of authorship')
+    mode.add_argument('--author', action='append', type=str.casefold,
                         help='exact Git author email, repeat for aliases')
     parser.add_argument('--before', type=date.fromisoformat, help='exclusive author date YYYY-MM-DD')
     parser.add_argument('--language', type=str.casefold, choices=sorted({v.casefold() for v in EXT.values()}))
     parser.add_argument('--path', action='append', type=lambda v: str(Path(v)), help='repository-relative file or directory')
     parser.add_argument('--files', type=int, default=8)
-    parser.add_argument('--commits', type=int, default=100)
+    parser.add_argument('--commits', type=int, help='history limit (default 100)')
     args = parser.parse_intermixed_args()
+    if args.snapshot and (args.before or args.commits is not None):
+        parser.error('--before and --commits require --author')
+    if args.commits is None:
+        args.commits = 100
     if min(args.files, args.commits) < 1:
         parser.error('limits must be positive')
     if any(Path(v).is_absolute() or '..' in Path(v).parts for v in args.path or []):

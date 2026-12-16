@@ -137,3 +137,23 @@ class History(unittest.TestCase):
         self.commit({'a.py': 'changed', 'z.py': 'new'})
         rows = self.scan('--commits', '1', '--files', '1')[0]
         self.assertEqual(rows[0]['path'], 'z.py')
+
+    def test_snapshot_uses_selected_committed_examples_regardless_of_author(self):
+        self.commit({'src/a.ts': 'obsolete', 'tests/a.ts': 'outside scope'})
+        self.commit({'src/a.ts': 'chosen', 'src/b.php': 'other language',
+                     'src/c.ts': '// @generated', 'src/d.tsx': 'binary\0data'}, 'peer@example.org')
+        (self.repo / 'src/link.ts').symlink_to('a.ts')
+        self.git('add', 'src/link.ts')
+        self.git('commit', '-qm', 'link', '--no-gpg-sign')
+        (self.repo / 'src/a.ts').write_text('uncommitted')
+        output = subprocess.check_output([sys.executable, SCRIPT, '--snapshot', '--path', 'src',
+                                          '--language', 'TypeScript', self.repo])
+        rows = json.loads(output)['samples']
+        self.assertEqual([(r['path'], r['lines'], r['change']) for r in rows],
+                         [('src/a.ts', ['chosen'], 'snapshot')])
+
+    def test_snapshot_never_silently_drops_history_filters(self):
+        for args in [[], ['--snapshot', '--author', 'dev@example.com'],
+                     ['--snapshot', '--before', '2020-01-01'], ['--snapshot', '--commits', '1']]:
+            result = subprocess.run([sys.executable, SCRIPT, self.repo, *args], capture_output=True)
+            self.assertEqual(result.returncode, 2)

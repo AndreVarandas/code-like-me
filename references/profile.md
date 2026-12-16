@@ -1,6 +1,6 @@
 # A private, portable Markdown profile
 
-Use one file at the chosen path. Create new private directories with mode 700 and files with mode 600 on Unix. Keep existing preferences on refresh, show conflicting changes before replacing confirmed choices, and omit empty sections.
+For automatic setup split the example below across the shared index and scoped files as described in SKILL.md. For a standalone export use one file. Create new private directories with mode 700 and files with mode 600 on Unix. Keep existing preferences on refresh, show conflicting changes before replacing confirmed choices, and omit empty sections.
 
 Use this shape, replacing the fictional example with real observations. Use anonymous project labels and short commit IDs for private provenance. Avoid raw source, paths, emails, credentials and product names. Illustrate consequential choices with tiny rewritten examples using neutral names.
 

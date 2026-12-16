@@ -28,12 +28,12 @@ class Integration(unittest.TestCase):
         manage('enable', agents)
         for paths in targets().values():
             data = paths[0].read_bytes()
-            self.assertEqual(data.count(BLOCK), 1)
+            self.assertEqual(data.count(START), 1)
             self.assertNotIn(b'private preference', data)
         manage('disable', ['codex'])
         self.assertEqual(self.file.read_bytes(), original)
         self.assertIn(BLOCK, targets()['claude'][0].read_bytes())
-        manage('uninstall', agents)
+        manage('disable', agents)
         self.assertTrue(self.profile.exists())
 
     def test_override(self):
@@ -55,3 +55,50 @@ class Integration(unittest.TestCase):
         with self.assertRaises(ValueError):
             manage('enable', ['codex'])
         self.assertFalse(self.file.exists())
+
+    def test_upgrade_crlf_and_status(self):
+        import io
+        original = b'personal\r\n'
+        self.file.write_bytes(original + b'\r\n\r\n<!-- code-like-me:start -->\r\nold\r\n<!-- code-like-me:end -->\r\n')
+        with patch('sys.stdout', new_callable=io.StringIO) as output:
+            manage('status', ['codex'])
+            self.assertIn('upgrade needed', output.getvalue())
+            manage('enable', ['codex'])
+            manage('status', ['codex'])
+            self.assertIn('codex enabled', output.getvalue())
+        self.assertEqual(self.file.read_bytes(), original + BLOCK.replace(b'\n', b'\r\n'))
+        manage('disable', ['codex'])
+        self.assertEqual(self.file.read_bytes(), original)
+
+    def test_links(self):
+        for text in ['[link](~/.ssh/key)', 'https://example.com', '```bash\nexample\n```',
+                     '~/.code-like-me/languages/x.md/../../bad']:
+            self.profile.write_text(text)
+            with self.assertRaises(ValueError):
+                manage('enable', ['codex'])
+        self.profile.write_text('PHP\n~/.code-like-me/languages/php.md')
+        scope = self.profile.parent / 'languages/php.md'
+        scope.parent.mkdir()
+        scope.symlink_to(self.profile)
+        with self.assertRaises(ValueError):
+            manage('enable', ['codex'])
+        scope.unlink()
+        scope.write_text('Prefer guard clauses')
+        manage('enable', ['codex'])
+
+    def test_symlink_opt_in(self):
+        target = self.file.with_name('real.md')
+        target.write_bytes(b'custom')
+        self.file.symlink_to(target)
+        with self.assertRaises(ValueError):
+            manage('enable', ['codex'])
+        manage('enable', ['codex'], follow=True)
+        self.assertTrue(self.file.is_symlink())
+        self.assertEqual(target.read_bytes(), b'custom' + BLOCK)
+
+    def test_gemini_custom(self):
+        settings = targets()['gemini'][0].with_name('settings.json')
+        settings.parent.mkdir()
+        settings.write_text('{"context":{"fileName":"OTHER.md"}}')
+        with self.assertRaises(ValueError):
+            manage('status', ['gemini'])

@@ -68,3 +68,42 @@ class History(unittest.TestCase):
         self.git('mv', 'old.php', 'new.php')
         self.commit({'x.txt': 'ignore'})
         self.assertEqual(self.scan(), [[]])
+
+    def test_git_environment_and_duplicates(self):
+        from unittest.mock import patch
+        import os
+        self.commit({'a.php': 'mine'})
+        other = self.root / 'other'
+        subprocess.run(['git', 'init', '-q', other], check=True)
+        with patch.dict(os.environ, GIT_DIR=str(other / '.git'), GIT_WORK_TREE=str(other)):
+            groups = self.scan(self.repo)
+        self.assertEqual([g[0]['lines'] for g in groups], [['mine'], ['mine']])
+
+    def test_partial_failure(self):
+        self.commit({'folder/a.php': 'root'})
+        shallow = self.root / 'shallow'
+        subprocess.run(['git', 'clone', '-q', '--depth=1', self.repo.as_uri(), shallow], check=True)
+        result = subprocess.run([sys.executable, SCRIPT, '--author', 'dev@example.com',
+                                 shallow, self.repo / 'folder', self.repo], capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        rows = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertIn('full clone', rows[0]['error'])
+        self.assertIn('Git root', rows[1]['error'])
+        self.assertEqual(rows[2]['samples'][0]['lines'], ['root'])
+
+    def test_blade_context_and_header(self):
+        generated = '// @generated\n' + 'x\n' * 40
+        self.commit({'views/a.blade.php': 'first\n', 'generated.php': generated})
+        self.commit({'views/a.blade.php': 'second\n', 'generated.php': generated + 'edit'})
+        sample = self.scan('--commits', '1')[0]
+        self.assertEqual(len(sample), 1)
+        self.assertIn('-first', sample[0]['diff'])
+        self.assertEqual(self.scan('--path', 'views')[0][0]['lines'], ['first'])
+
+    def test_spread_and_unknown_language(self):
+        for name in ['first', 'middle', 'last']:
+            self.commit({name + '.py': name})
+        self.assertEqual([s['path'] for s in self.scan('--files', '2')[0]], ['last.py', 'first.py'])
+        result = subprocess.run([sys.executable, SCRIPT, '--author', 'dev@example.com',
+                                 '--language', 'typo', self.repo], capture_output=True)
+        self.assertEqual(result.returncode, 2)

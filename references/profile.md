@@ -11,7 +11,7 @@ Use this shape, replacing the fictional example with real observations. Use anon
 - [confirmed] Name boolean helpers as questions, e.g. canRetry().
 
 ## PHP
-- [recurring, A@123abcd and B@456def0] For an optional lookup, return null
+- [recurring, A 123abcd and B 456def0] For an optional lookup, return null
   when absent. For a required resource, use the existing exception path.
 
 ### Laravel
